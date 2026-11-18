@@ -13,7 +13,7 @@
 | [`experiments/`](experiments/)                                   | Ноутбуки Jupyter для исследований и сравнения моделей.                                                              |
 | [`infra/`](infra/)                                               | Конфигурация Airflow, MLflow и S3-совместимого хранилища.                                                                 |
 
-Целевые модули и форматы обмена описаны в [документе по архитектуре](docs/architecture.md). Этапы, критерии готовности и ближайшие задачи записаны в [ROADMAP.md](ROADMAP.md).
+Целевые модули и форматы обмена описаны в [документе по архитектуре](docs/architecture.md).
 
 ## Запуск в контейнерах
 
@@ -26,10 +26,6 @@ docker compose run --build --rm python
 # Собрать образ с зависимостями разработки и запустить Ruff.
 docker compose run --build --rm checks
 ```
-
-## Локальная настройка pre-commit
-
-Установите [uv](https://docs.astral.sh/uv/getting-started/installation/) на рабочей машине и выполните из корня репозитория:
 
 ```bash
 uv --version
