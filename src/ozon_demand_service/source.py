@@ -1,0 +1,119 @@
+from datetime import datetime
+from typing import Any, ClassVar
+
+from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+class ProductCatalog(Base):
+    __tablename__ = "product_catalog"
+    __table_args__ = ClassVar({"schema": "source"})
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        autoincrement=False,
+    )
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        primary_key=True,
+    )
+
+    sku: Mapped[int | None] = mapped_column(BigInteger)
+    offer_id: Mapped[str | None] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text)
+    barcodes: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+
+    description_category_id: Mapped[int | None] = mapped_column(BigInteger)
+    type_id: Mapped[int | None] = mapped_column(BigInteger)
+    model_info: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+
+    is_archived: Mapped[bool | None] = mapped_column(Boolean)
+    is_autoarchived: Mapped[bool | None] = mapped_column(Boolean)
+    is_discounted: Mapped[bool | None] = mapped_column(Boolean)
+    statuses: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    availabilities: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    sources: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+
+
+class ProductAttributes(Base):
+    __tablename__ = "product_attributes"
+    __table_args__ = ClassVar({"schema": "source"})
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        autoincrement=False,
+    )
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        primary_key=True,
+    )
+
+    sku: Mapped[int | None] = mapped_column(BigInteger)
+    offer_id: Mapped[str | None] = mapped_column(Text)
+    type_id: Mapped[int | None] = mapped_column(BigInteger)
+
+    height: Mapped[int | None] = mapped_column(BigInteger)
+    depth: Mapped[int | None] = mapped_column(BigInteger)
+    width: Mapped[int | None] = mapped_column(BigInteger)
+    dimension_unit: Mapped[str | None] = mapped_column(Text)
+    weight: Mapped[int | None] = mapped_column(BigInteger)
+    weight_unit: Mapped[str | None] = mapped_column(Text)
+
+    attributes: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+
+
+class FboPosting(Base):
+    __tablename__ = "fbo_postings"
+    __table_args__ = ClassVar({"schema": "source"})
+
+    posting_number: Mapped[str] = mapped_column(
+        Text,
+        primary_key=True,
+    )
+    order_id: Mapped[int | None] = mapped_column(BigInteger)
+    order_number: Mapped[str | None] = mapped_column(Text)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        index=True,
+    )
+    in_process_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    status: Mapped[str | None] = mapped_column(Text)
+    substatus: Mapped[str | None] = mapped_column(Text)
+    cancel_reason_id: Mapped[int | None] = mapped_column(BigInteger)
+    cancellation: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+
+    products: Mapped[list[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True))
+
+    warehouse_id: Mapped[int | None] = mapped_column(BigInteger)
+    warehouse_name: Mapped[str | None] = mapped_column(Text)
+    cluster_from: Mapped[str | None] = mapped_column(Text)
+    cluster_to: Mapped[str | None] = mapped_column(Text)
+    city: Mapped[str | None] = mapped_column(Text)
+
+    delivery_type: Mapped[str | None] = mapped_column(Text)
+    is_premium: Mapped[bool | None] = mapped_column(Boolean)
+    is_legal: Mapped[bool | None] = mapped_column(Boolean)
+    payment_type_group_name: Mapped[str | None] = mapped_column(Text)
+
+    financial_products: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
