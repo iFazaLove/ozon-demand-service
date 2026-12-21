@@ -1,4 +1,7 @@
+from csv import DictReader
 from datetime import UTC, datetime
+from decimal import Decimal
+from io import StringIO
 from typing import Any
 
 from sqlalchemy import Table
@@ -10,6 +13,38 @@ from .source import (
     ProductAttributes,
     ProductCatalog,
 )
+
+POSTINGS_REPORT_COLUMNS = {
+    "Номер отправления": "posting_number",
+    "SKU": "sku",
+    "Номер заказа": "order_number",
+    "Откуда заказ": "order_source",
+    "Артикул": "offer_id",
+    "Название товара": "name",
+    "Количество": "quantity",
+    "Статус": "status",
+    "Принят в обработку": "processed_at",
+    "Дата отгрузки": "planned_ship_at",
+    "Фактическая дата передачи в доставку": "actual_ship_at",
+    "Дата доставки": "delivered_at",
+    "Сумма для расчета тарифа": "tariff_calculation_amount",
+    "Оплачено покупателем": "buyer_paid_amount",
+    "Код валюты покупателя": "buyer_currency_code",
+    "Стоимость доставки": "delivery_cost",
+    "Кластер отгрузки": "cluster_from",
+    "Кластер доставки": "cluster_to",
+    "Склад отгрузки": "warehouse_name",
+    "Регион доставки": "delivery_region",
+    "Город доставки": "city",
+    "Способ доставки": "delivery_type",
+    "Объект размещения": "placement_object",
+    "Связанные отправления": "related_postings",
+    "Выкуп товара": "buyout",
+    "Объемный вес товаров, кг": "volume_weight_kg",
+    "Сегмент клиента": "customer_segment",
+    "Юридическое лицо": "legal_entity",
+    "Способ оплаты": "payment_type",
+}
 
 
 def parse_datetime(value: str | None) -> datetime | None:
@@ -24,6 +59,20 @@ def parse_datetime(value: str | None) -> datetime | None:
     return result.astimezone(UTC)
 
 
+def parse_report_datetime(
+    value: str | None,
+) -> datetime | None:
+    if value is None:
+        return None
+
+    result = datetime.fromisoformat(value)
+
+    if result.utcoffset() is None:
+        result = result.replace(tzinfo=UTC)
+
+    return result.astimezone(UTC)
+
+
 def save_snapshot(
     engine: Engine,
     table: Table,
@@ -34,6 +83,33 @@ def save_snapshot(
 
     statement = insert(table).on_conflict_do_nothing(
         index_elements=list(table.primary_key.columns),
+    )
+
+    with engine.begin() as conn:
+        conn.execute(statement, rows)
+
+
+def save_latest(
+    engine: Engine,
+    table: Table,
+    rows: list[dict[str, Any]],
+) -> None:
+    if not rows:
+        return
+
+    primary_key = list(table.primary_key.columns)
+    key_names = {column.name for column in primary_key}
+
+    statement = insert(table)
+
+    statement = statement.on_conflict_do_update(
+        index_elements=primary_key,
+        set_={
+            column.name: statement.excluded[column.name]
+            for column in table.columns
+            if column.name not in key_names
+        },
+        where=(statement.excluded.observed_at > table.c.observed_at),
     )
 
     with engine.begin() as conn:
@@ -134,21 +210,71 @@ def save_fbo_postings(
     engine: Engine,
     rows: list[dict[str, Any]],
 ) -> None:
-    if not rows:
-        return
+    save_latest(engine, FboPosting.__table__, rows)
 
-    table = FboPosting.__table__
-    statement = insert(table)
 
-    statement = statement.on_conflict_do_update(
-        index_elements=["posting_number"],
-        set_={
-            column.name: statement.excluded[column.name]
-            for column in table.columns
-            if column.name != "posting_number"
-        },
-        where=(statement.excluded.observed_at > table.c.observed_at),
+def prepare_postings_report(
+    content: bytes,
+    observed_at: datetime,
+) -> list[dict[str, Any]]:
+    if observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+
+    reader = DictReader(
+        StringIO(content.decode("utf-8-sig")),
+        delimiter=";",
     )
 
-    with engine.begin() as conn:
-        conn.execute(statement, rows)
+    missing_columns = set(POSTINGS_REPORT_COLUMNS) - set(reader.fieldnames or [])
+
+    if missing_columns:
+        raise ValueError(f"Missing columns: {missing_columns}")
+
+    rows = []
+
+    for record in reader:
+        row: dict[str, Any] = {
+            target: record[source] or None
+            for source, target in POSTINGS_REPORT_COLUMNS.items()
+        }
+
+        row["observed_at"] = observed_at
+
+        required_fields = (
+            "posting_number",
+            "sku",
+            "quantity",
+            "processed_at",
+        )
+
+        if any(row[field] is None for field in required_fields):
+            raise ValueError("Missing required posting field")
+
+        row["sku"] = int(row["sku"])
+        row["quantity"] = int(row["quantity"])
+
+        for field in (
+            "processed_at",
+            "planned_ship_at",
+            "actual_ship_at",
+            "delivered_at",
+        ):
+            row[field] = parse_report_datetime(row[field])
+
+        for field in (
+            "tariff_calculation_amount",
+            "buyer_paid_amount",
+            "delivery_cost",
+            "volume_weight_kg",
+        ):
+            if row[field] is not None:
+                row[field] = Decimal(row[field].replace(",", "."))
+
+        rows.append(row)
+
+    keys = {(row["posting_number"], row["sku"]) for row in rows}
+
+    if len(keys) != len(rows):
+        raise ValueError("Duplicate posting_number and sku pairs")
+
+    return rows

@@ -1,7 +1,8 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Text
+from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Numeric, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -10,7 +11,7 @@ from .db import Base
 
 class ProductCatalog(Base):
     __tablename__ = "product_catalog"
-    __table_args__ = ClassVar({"schema": "source"})
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
 
     id: Mapped[int] = mapped_column(
         BigInteger,
@@ -48,7 +49,7 @@ class ProductCatalog(Base):
 
 class ProductAttributes(Base):
     __tablename__ = "product_attributes"
-    __table_args__ = ClassVar({"schema": "source"})
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
 
     id: Mapped[int] = mapped_column(
         BigInteger,
@@ -78,7 +79,7 @@ class ProductAttributes(Base):
 
 class FboPosting(Base):
     __tablename__ = "fbo_postings"
-    __table_args__ = ClassVar({"schema": "source"})
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
 
     posting_number: Mapped[str] = mapped_column(
         Text,
@@ -117,3 +118,52 @@ class FboPosting(Base):
     financial_products: Mapped[list[dict[str, Any]] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
+
+
+class PostingsReport(Base):
+    __tablename__ = "postings_report"
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
+
+    posting_number: Mapped[str] = mapped_column(Text, primary_key=True)
+    sku: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        autoincrement=False,
+    )
+
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    order_number: Mapped[str | None] = mapped_column(Text)
+    order_source: Mapped[str | None] = mapped_column(Text)
+    offer_id: Mapped[str | None] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text)
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str | None] = mapped_column(Text)
+
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        index=True,
+    )
+    planned_ship_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    actual_ship_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    tariff_calculation_amount: Mapped[Decimal | None] = mapped_column(Numeric)
+    buyer_paid_amount: Mapped[Decimal | None] = mapped_column(Numeric)
+    buyer_currency_code: Mapped[str | None] = mapped_column(Text)
+    delivery_cost: Mapped[Decimal | None] = mapped_column(Numeric)
+
+    cluster_from: Mapped[str | None] = mapped_column(Text)
+    cluster_to: Mapped[str | None] = mapped_column(Text)
+    warehouse_name: Mapped[str | None] = mapped_column(Text)
+    delivery_region: Mapped[str | None] = mapped_column(Text)
+    city: Mapped[str | None] = mapped_column(Text)
+    delivery_type: Mapped[str | None] = mapped_column(Text)
+
+    placement_object: Mapped[str | None] = mapped_column(Text)
+    related_postings: Mapped[str | None] = mapped_column(Text)
+    buyout: Mapped[str | None] = mapped_column(Text)
+    volume_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric)
+    customer_segment: Mapped[str | None] = mapped_column(Text)
+    legal_entity: Mapped[str | None] = mapped_column(Text)
+    payment_type: Mapped[str | None] = mapped_column(Text)

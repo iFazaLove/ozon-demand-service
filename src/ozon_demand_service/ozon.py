@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from itertools import batched
+from time import monotonic, sleep
 from typing import Any, Self
 
 import httpx
@@ -120,7 +121,7 @@ class OzonClient:
             raise ValueError("Datetime must be timezone-aware")
 
         if since >= to:
-            raise ValueError("since must be earlier than until")
+            raise ValueError("since must be earlier than to")
 
         postings = []
         cursor = ""
@@ -156,3 +157,62 @@ class OzonClient:
 
             seen_cursors.add(next_cursor)
             cursor = next_cursor
+
+    def create_postings_report(self, since: datetime, to: datetime) -> str:
+        if since.utcoffset() is None or to.utcoffset() is None:
+            raise ValueError("Datetime must be timezone-aware")
+
+        if since >= to:
+            raise ValueError("since must be earlier than to")
+
+        response = self._post(
+            "/v1/report/postings/create",
+            {
+                "filter": {
+                    "processed_at_from": since.astimezone(UTC).isoformat(),
+                    "processed_at_to": to.astimezone(UTC).isoformat(),
+                    "delivery_schema": ["fbo"],
+                },
+                "with": {
+                    "analytics_data": True,
+                },
+                "language": "RU",
+            },
+        )
+
+        return response["result"]["code"]
+
+    def download_report(
+        self,
+        code: str,
+        timeout: float = 600.0,
+        poll_interval: float = 10.0,
+    ) -> bytes:
+        deadline = monotonic() + timeout
+
+        while monotonic() < deadline:
+            result = self._post(
+                "/v1/report/info",
+                {"code": code},
+            )["result"]
+
+            status = result["status"]
+
+            if status == "success":
+                response = httpx.get(
+                    result["file"],
+                    timeout=120.0,
+                    follow_redirects=True,
+                )
+                response.raise_for_status()
+                return response.content
+
+            if status == "failed":
+                raise RuntimeError(f"Report generation failed: {result.get('error')}")
+
+            if status not in {"waiting", "processing"}:
+                raise RuntimeError(f"Unknown report status: {status}")
+
+            sleep(poll_interval)
+
+        raise TimeoutError(f"Report is not ready: {code}")
