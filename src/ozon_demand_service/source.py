@@ -1,8 +1,9 @@
+from datetime import date as CalendarDate
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Numeric, Text
+from sqlalchemy import ARRAY, BigInteger, Boolean, Date, DateTime, Numeric, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -167,3 +168,32 @@ class PostingsReport(Base):
     customer_segment: Mapped[str | None] = mapped_column(Text)
     legal_entity: Mapped[str | None] = mapped_column(Text)
     payment_type: Mapped[str | None] = mapped_column(Text)
+
+
+class AnalyticsDaily(Base):
+    __tablename__ = "analytics_daily"
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
+
+    sku: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        autoincrement=False,
+    )
+    date: Mapped[CalendarDate] = mapped_column(
+        Date,
+        primary_key=True,
+        index=True,
+    )
+
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    ordered_units: Mapped[int | None] = mapped_column(BigInteger)
+    revenue: Mapped[Decimal | None] = mapped_column(Numeric)
+
+    hits_view: Mapped[int | None] = mapped_column(BigInteger)
+    hits_tocart: Mapped[int | None] = mapped_column(BigInteger)
+    session_view: Mapped[int | None] = mapped_column(BigInteger)
+
+    delivered_units: Mapped[int | None] = mapped_column(BigInteger)
+    cancellations: Mapped[int | None] = mapped_column(BigInteger)
+    returns: Mapped[int | None] = mapped_column(BigInteger)

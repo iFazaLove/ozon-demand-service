@@ -1,5 +1,5 @@
 from csv import DictReader
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from io import StringIO
 from typing import Any
@@ -8,6 +8,7 @@ from sqlalchemy import Table
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 
+from .ozon import ANALYTICS_DAILY_METRICS
 from .source import (
     FboPosting,
     ProductAttributes,
@@ -276,5 +277,54 @@ def prepare_postings_report(
 
     if len(keys) != len(rows):
         raise ValueError("Duplicate posting_number and sku pairs")
+
+    return rows
+
+
+def prepare_analytics_daily(
+    data: list[dict[str, Any]],
+    observed_at: datetime,
+) -> list[dict[str, Any]]:
+    if observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+
+    rows = []
+
+    for item in data:
+        sku_dimension, day_dimension = item["dimensions"]
+
+        row: dict[str, Any] = {
+            "sku": int(sku_dimension["id"]),
+            "date": date.fromisoformat(day_dimension["id"]),
+            "observed_at": observed_at,
+        }
+
+        for metric, value in zip(
+            ANALYTICS_DAILY_METRICS,
+            item["metrics"],
+            strict=True,
+        ):
+            if value is None:
+                row[metric] = None
+                continue
+
+            number = Decimal(str(value))
+
+            if not number.is_finite():
+                raise ValueError(f"Invalid value for {metric}: {value}")
+
+            if metric == "revenue":
+                row[metric] = number
+            elif number == number.to_integral_value():
+                row[metric] = int(number)
+            else:
+                raise ValueError(f"Non-integer value for {metric}: {value}")
+
+        rows.append(row)
+
+    keys = {(row["sku"], row["date"]) for row in rows}
+
+    if len(keys) != len(rows):
+        raise ValueError("Duplicate SKU and date pairs")
 
     return rows

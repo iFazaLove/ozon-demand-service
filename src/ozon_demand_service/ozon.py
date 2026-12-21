@@ -1,9 +1,20 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from itertools import batched
 from time import monotonic, sleep
 from typing import Any, Self
 
 import httpx
+
+ANALYTICS_DAILY_METRICS = (
+    "ordered_units",
+    "revenue",
+    "hits_view",
+    "hits_tocart",
+    "session_view",
+    "delivered_units",
+    "cancellations",
+    "returns",
+)
 
 
 class OzonClient:
@@ -16,6 +27,7 @@ class OzonClient:
             },
             timeout=timeout,
         )
+        self._analytics_next_request_at = 0.0
 
     def __enter__(self) -> Self:
         return self
@@ -23,8 +35,18 @@ class OzonClient:
     def __exit__(self, *_: object) -> None:
         self._client.close()
 
-    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        response = self._client.post(path, json=payload)
+    def _post(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        timeout: float = 30.0,
+    ) -> dict[str, Any]:
+        response = self._client.post(
+            path,
+            json=payload,
+            timeout=timeout,
+        )
         response.raise_for_status()
         return response.json()
 
@@ -216,3 +238,46 @@ class OzonClient:
             sleep(poll_interval)
 
         raise TimeoutError(f"Report is not ready: {code}")
+
+    def get_analytics_daily(
+        self,
+        date_from: date,
+        date_to: date,
+        max_pages: int = 10,
+    ) -> list[dict[str, Any]]:
+        if date_from > date_to:
+            raise ValueError("Invalid date range")
+
+        limit = 1000
+        rows = []
+
+        for page_number in range(max_pages):
+            wait = self._analytics_next_request_at - monotonic()
+
+            if wait > 0:
+                sleep(wait)
+
+            self._analytics_next_request_at = monotonic() + 61.0
+
+            response = self._post(
+                "/v1/analytics/data",
+                {
+                    "date_from": date_from.isoformat(),
+                    "date_to": date_to.isoformat(),
+                    "dimension": ["sku", "day"],
+                    "metrics": list(ANALYTICS_DAILY_METRICS),
+                    "filters": [],
+                    "sort": [{"key": "ordered_units", "order": "DESC"}],
+                    "limit": limit,
+                    "offset": page_number * limit,
+                },
+                timeout=60.0,
+            )
+
+            items = response["result"]["data"]
+            rows.extend(items)
+
+            if len(items) < limit:
+                return rows
+
+        raise RuntimeError("Analytics page limit exceeded. Reduce the date range.")
