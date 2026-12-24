@@ -281,3 +281,63 @@ class OzonClient:
                 return rows
 
         raise RuntimeError("Analytics page limit exceeded. Reduce the date range.")
+
+    def get_stock_snapshot(
+        self,
+        skus: list[int],
+    ) -> list[dict[str, Any]]:
+
+        skus = sorted(set(skus))
+        items = []
+
+        for i, batch in enumerate(batched(skus, 100)):
+            if i:
+                sleep(1.5)
+
+            payload = {
+                "skus": [str(sku) for sku in batch],
+            }
+
+            for attempt in range(5):
+                try:
+                    response = self._post(
+                        "/v1/analytics/stocks",
+                        payload,
+                    )
+                    break
+
+                except httpx.HTTPStatusError as exc:
+                    status = exc.response.status_code
+
+                    if status != 429 and not 500 <= status < 600:
+                        raise
+
+                    if attempt == 4:
+                        raise
+
+                    retry_after = float(exc.response.headers.get("Retry-After", "0"))
+
+                    sleep(max(retry_after, 2 ** (attempt + 1)))
+
+            items.extend(response["items"])
+
+        return items
+
+    def create_placement_report(
+        self,
+        date_from: date,
+        date_to: date,
+    ) -> str:
+
+        if date_from > date_to:
+            raise ValueError("Invalid date range")
+
+        response = self._post(
+            "/v1/report/placement/by-products/create",
+            {
+                "date_from": date_from.isoformat(),
+                "date_to": date_to.isoformat(),
+            },
+        )
+
+        return response["code"]

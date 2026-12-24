@@ -197,3 +197,79 @@ class AnalyticsDaily(Base):
     delivered_units: Mapped[int | None] = mapped_column(BigInteger)
     cancellations: Mapped[int | None] = mapped_column(BigInteger)
     returns: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class StockSnapshot(Base):
+    __tablename__ = "stock_snapshot"
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
+
+    sku: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    warehouse_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), primary_key=True
+    )
+
+    offer_id: Mapped[str | None] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text)
+    warehouse_name: Mapped[str | None] = mapped_column(Text)
+    cluster_id: Mapped[int | None] = mapped_column(BigInteger)
+    cluster_name: Mapped[str | None] = mapped_column(Text)
+    macrolocal_cluster_id: Mapped[int | None] = mapped_column(BigInteger)
+
+    available_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    valid_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    waiting_docs_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    expiring_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    transit_defect_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    stock_defect_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    excess_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    other_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    stock_not_being_sold: Mapped[int | None] = mapped_column(BigInteger)
+
+    requested_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    transit_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    inbound_replenishment: Mapped[int | None] = mapped_column(BigInteger)
+
+    return_from_customer_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    return_to_seller_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    waiting_docs_to_export_stock_count: Mapped[int | None] = mapped_column(BigInteger)
+    outbound_pending_delivery: Mapped[int | None] = mapped_column(BigInteger)
+    outbound_returns_picking: Mapped[int | None] = mapped_column(BigInteger)
+    outbound_returns_ready_to_ship: Mapped[int | None] = mapped_column(BigInteger)
+    outbound_returns_return_to_seller: Mapped[int | None] = mapped_column(BigInteger)
+
+    ads: Mapped[Decimal | None] = mapped_column(Numeric)
+    idc: Mapped[Decimal | None] = mapped_column(Numeric)
+    turnover_grade: Mapped[str | None] = mapped_column(Text)
+    days_without_sales: Mapped[int | None] = mapped_column(BigInteger)
+
+    ads_cluster: Mapped[Decimal | None] = mapped_column(Numeric)
+    idc_cluster: Mapped[Decimal | None] = mapped_column(Numeric)
+    turnover_grade_cluster: Mapped[str | None] = mapped_column(Text)
+    days_without_sales_cluster: Mapped[int | None] = mapped_column(BigInteger)
+
+    item_tags: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    placement_zone: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+
+
+class PlacementDaily(Base):
+    __tablename__ = "placement_daily"
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
+
+    sku: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    warehouse_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    date: Mapped[CalendarDate] = mapped_column(Date, primary_key=True)
+
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    offer_id: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(Text)
+    descriptive_type: Mapped[str | None] = mapped_column(Text)
+    product_tag: Mapped[str | None] = mapped_column(Text)
+
+    quantity: Mapped[int | None] = mapped_column(BigInteger)
+    volume_ml: Mapped[Decimal | None] = mapped_column(Numeric)
+
+    paid_quantity: Mapped[int | None] = mapped_column(BigInteger)
+    paid_volume_ml: Mapped[Decimal | None] = mapped_column(Numeric)
+    placement_cost: Mapped[Decimal | None] = mapped_column(Numeric)

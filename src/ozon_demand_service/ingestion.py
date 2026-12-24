@@ -1,9 +1,10 @@
 from csv import DictReader
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from io import StringIO
+from io import BytesIO, StringIO
 from typing import Any
 
+from openpyxl import load_workbook
 from sqlalchemy import Table
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
@@ -11,8 +12,10 @@ from sqlalchemy.engine import Engine
 from .ozon import ANALYTICS_DAILY_METRICS
 from .source import (
     FboPosting,
+    PlacementDaily,
     ProductAttributes,
     ProductCatalog,
+    StockSnapshot,
 )
 
 POSTINGS_REPORT_COLUMNS = {
@@ -45,6 +48,21 @@ POSTINGS_REPORT_COLUMNS = {
     "Сегмент клиента": "customer_segment",
     "Юридическое лицо": "legal_entity",
     "Способ оплаты": "payment_type",
+}
+
+PLACEMENT_REPORT_COLUMNS = {
+    "Дата": "date",
+    "SKU": "sku",
+    "Артикул": "offer_id",
+    "Категория товара": "category",
+    "Описательный тип": "descriptive_type",
+    "Склад": "warehouse_name",
+    "Признак товара": "product_tag",
+    "Кол-во экземпляров": "quantity",
+    "Суммарный объем в миллилитрах": "volume_ml",
+    "Кол-во платных экземпляров": "paid_quantity",
+    "Платный объем в миллилитрах": "paid_volume_ml",
+    "Начисленная стоимость размещения": "placement_cost",
 }
 
 
@@ -121,7 +139,7 @@ def prepare_product_catalog(
     products: list[dict[str, Any]],
     observed_at: datetime,
 ) -> list[dict[str, Any]]:
-    if observed_at.utcoffset is None:
+    if observed_at.utcoffset() is None:
         raise ValueError("observed_at must be timezone-aware")
 
     fields = ProductCatalog.__table__.columns.keys()
@@ -328,3 +346,139 @@ def prepare_analytics_daily(
         raise ValueError("Duplicate SKU and date pairs")
 
     return rows
+
+
+def prepare_stock_snapshot(
+    items: list[dict[str, Any]],
+    observed_at: datetime,
+) -> list[dict[str, Any]]:
+
+    fields = StockSnapshot.__table__.columns.keys()
+    rows = []
+    seen = set()
+
+    for item in items:
+        row = {field: item.get(field) for field in fields}
+
+        row["sku"] = int(item["sku"])
+        row["warehouse_id"] = int(item["warehouse_id"])
+        row["observed_at"] = observed_at
+
+        for field in ("ads", "idc", "ads_cluster", "idc_cluster"):
+            if row[field] is not None:
+                row[field] = Decimal(str(row[field]))
+
+        if isinstance(row["placement_zone"], str):
+            row["placement_zone"] = [row["placement_zone"]]
+
+        key = (row["sku"], row["warehouse_id"])
+
+        if key in seen:
+            raise ValueError(f"Duplicate stock key: {key}")
+
+        seen.add(key)
+        rows.append(row)
+
+    return rows
+
+
+def save_stock_snapshot(
+    engine: Engine,
+    rows: list[dict[str, Any]],
+) -> None:
+    save_snapshot(engine, StockSnapshot.__table__, rows)
+
+
+def prepare_placement_daily(
+    content: bytes,
+    observed_at: datetime,
+) -> list[dict[str, Any]]:
+
+    if observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+
+    workbook = load_workbook(
+        BytesIO(content),
+        read_only=True,
+        data_only=True,
+    )
+
+    rows = []
+    seen = set()
+
+    try:
+        records = workbook.active.iter_rows(values_only=True)
+        headers = next(records, ())
+
+        missing_columns = set(PLACEMENT_REPORT_COLUMNS) - set(headers)
+
+        if missing_columns:
+            raise ValueError(f"Missing columns: {missing_columns}")
+
+        positions = {
+            target: headers.index(source)
+            for source, target in PLACEMENT_REPORT_COLUMNS.items()
+        }
+
+        for record in records:
+            if all(value is None for value in record):
+                continue
+
+            row = {field: record[index] for field, index in positions.items()}
+
+            row["observed_at"] = observed_at
+
+            if any(row[field] is None for field in ("sku", "date", "warehouse_name")):
+                raise ValueError("Missing required placement field")
+
+            if isinstance(row["date"], datetime):
+                row["date"] = row["date"].date()
+            elif isinstance(row["date"], str):
+                row["date"] = datetime.fromisoformat(row["date"]).date()
+
+            for field in ("sku", "quantity", "paid_quantity"):
+                if row[field] is not None:
+                    number = Decimal(str(row[field]))
+
+                    if not number.is_finite() or (number != number.to_integral_value()):
+                        raise ValueError(f"Invalid integer: {field}")
+
+                    row[field] = int(number)
+
+            for field in ("volume_ml", "paid_volume_ml", "placement_cost"):
+                if row[field] is not None:
+                    row[field] = Decimal(str(row[field]).replace(",", "."))
+
+            for field in (
+                "offer_id",
+                "category",
+                "descriptive_type",
+                "product_tag",
+                "warehouse_name",
+            ):
+                if row[field] is not None:
+                    row[field] = str(row[field])
+
+            key = (
+                row["sku"],
+                row["warehouse_name"],
+                row["date"],
+            )
+
+            if key in seen:
+                raise ValueError(f"Duplicate placement key: {key}")
+
+            seen.add(key)
+            rows.append(row)
+
+    finally:
+        workbook.close()
+
+    return rows
+
+
+def save_placement_daily(
+    engine: Engine,
+    rows: list[dict[str, Any]],
+) -> None:
+    save_latest(engine, PlacementDaily.__table__, rows)
