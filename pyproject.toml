@@ -9,7 +9,14 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.28.1",
     "mlflow>=3.18.0",
+    "openpyxl>=3.1.5",
+    "pandas>=3.1.1",
+    "psycopg2-binary>=2.9.13",
+    "pyspark[connect]==4.0.5",
+    "sqlalchemy>=2.1.9",
+    "tqdm>=4.70.1",
 ]
 
 [project.scripts]
