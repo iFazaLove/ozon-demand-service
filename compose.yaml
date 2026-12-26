@@ -55,7 +55,56 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-      
+
+  spark:
+    build:
+      context: ./infra/spark
+      dockerfile: Dockerfile
+
+    init: true
+
+    entrypoint:
+      - /opt/spark/sbin/start-connect-server.sh
+      - --wait
+
+    command:
+      - --master
+      - local[${SPARK_CORES:-4}]
+      - --driver-memory
+      - ${SPARK_DRIVER_MEMORY:-3g}
+      - --conf
+      - spark.sql.shuffle.partitions=${SPARK_SHUFFLE_PARTITIONS:-16}
+      - --conf
+      - spark.sql.adaptive.enabled=true
+      - --conf
+      - spark.sql.session.timeZone=UTC
+      - --conf
+      - spark.connect.grpc.binding.port=15002
+
+    cpus: ${SPARK_CORES:-4}
+    mem_limit: ${SPARK_CONTAINER_MEMORY:-5g}
+
+    ports:
+      - "127.0.0.1:15002:15002"
+      - "127.0.0.1:4040:4040"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 15002), timeout=3).close()"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+    stop_grace_period: 30s
+
 
 volumes:
   mlflow-data:

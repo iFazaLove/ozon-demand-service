@@ -5,16 +5,23 @@ from typing import Any, Self
 
 import httpx
 
-ANALYTICS_DAILY_METRICS = (
-    "ordered_units",
-    "revenue",
-    "hits_view",
-    "hits_tocart",
-    "session_view",
-    "delivered_units",
-    "cancellations",
-    "returns",
+SUPPLY_ORDER_STATES = (
+    "DATA_FILLING",
+    "READY_TO_SUPPLY",
+    "ACCEPTED_AT_SUPPLY_WAREHOUSE",
+    "IN_TRANSIT",
+    "ACCEPTANCE_AT_STORAGE_WAREHOUSE",
+    "REPORTS_CONFIRMATION_AWAITING",
+    "REPORT_REJECTED",
+    "COMPLETED",
+    "REJECTED_AT_SUPPLY_WAREHOUSE",
+    "CANCELLED",
 )
+
+READ_INTERVALS = {
+    "/v1/analytics/stocks": 1.5,
+    "/v1/supply-order/bundle": 1.5,
+}
 
 
 class OzonClient:
@@ -27,7 +34,7 @@ class OzonClient:
             },
             timeout=timeout,
         )
-        self._analytics_next_request_at = 0.0
+        self._next_request_at: dict[str, float] = {}
 
     def __enter__(self) -> Self:
         return self
@@ -40,15 +47,74 @@ class OzonClient:
         path: str,
         payload: dict[str, Any],
         *,
-        timeout: float = 30.0,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
+
         response = self._client.post(
             path,
             json=payload,
-            timeout=timeout,
+            timeout=(self._client.timeout if timeout is None else timeout),
         )
+
         response.raise_for_status()
+
         return response.json()
+
+    def _post_read(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+
+        interval = READ_INTERVALS.get(path, 0.0)
+
+        for attempt in range(5):
+            wait = self._next_request_at.get(path, 0.0) - monotonic()
+
+            if wait > 0:
+                sleep(wait)
+
+            self._next_request_at[path] = monotonic() + interval
+
+            delay = 2 ** (attempt + 1)
+
+            try:
+                return self._post(path, payload, timeout=timeout)
+
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+
+                if status != 429 and not 500 <= status < 600:
+                    raise
+
+                if attempt == 4:
+                    raise
+
+                if status == 429:
+                    delay = max(delay, 5 * 2**attempt)
+
+                retry_after = exc.response.headers.get("Retry-After")
+
+                if retry_after:
+                    try:
+                        delay = max(delay, float(retry_after))
+                    except ValueError:
+                        pass
+
+            except (
+                httpx.NetworkError,
+                httpx.TimeoutException,
+                httpx.RemoteProtocolError,
+            ):
+                if attempt == 4:
+                    raise
+
+            self._next_request_at[path] = max(
+                self._next_request_at[path],
+                monotonic() + delay,
+            )
 
     def list_product_ids(self, visibility: str) -> list[int]:
         product_ids: set[int] = set()
@@ -56,7 +122,7 @@ class OzonClient:
         seen_cursors: set[str] = set()
 
         while True:
-            result = self._post(
+            result = self._post_read(
                 "/v3/product/list",
                 {
                     "filter": {"visibility": visibility},
@@ -80,18 +146,29 @@ class OzonClient:
             seen_cursors.add(next_id)
             last_id = next_id
 
-    def get_product_info(self, product_ids: list[int]) -> list[dict[str, Any]]:
+    def get_product_info(
+        self,
+        product_ids: list[int],
+    ) -> list[dict[str, Any]]:
+
         products = []
 
-        for batch in batched(product_ids, 1000):
-            result = self._post(
+        for batch in batched(dict.fromkeys(product_ids), 1000):
+            response = self._post_read(
                 "/v3/product/info/list",
                 {
-                    "product_id": [str(id_) for id_ in batch],
+                    "product_id": [str(product_id) for product_id in batch],
                 },
             )
 
-            products.extend(result["items"])
+            items = response["items"]
+
+            received_ids = {int(item["id"]) for item in items}
+
+            if received_ids != set(batch) or len(items) != len(batch):
+                raise RuntimeError("Incomplete product info batch")
+
+            products.extend(items)
 
         return products
 
@@ -104,7 +181,7 @@ class OzonClient:
         seen_cursors: set[str] = set()
 
         while True:
-            response = self._post(
+            response = self._post_read(
                 "/v4/product/info/attributes",
                 {
                     "filter": {"visibility": visibility},
@@ -150,7 +227,7 @@ class OzonClient:
         seen_cursors: set[str] = set()
 
         while True:
-            response = self._post(
+            response = self._post_read(
                 "/v3/posting/fbo/list",
                 {
                     "cursor": cursor,
@@ -213,7 +290,7 @@ class OzonClient:
         deadline = monotonic() + timeout
 
         while monotonic() < deadline:
-            result = self._post(
+            result = self._post_read(
                 "/v1/report/info",
                 {"code": code},
             )["result"]
@@ -239,85 +316,20 @@ class OzonClient:
 
         raise TimeoutError(f"Report is not ready: {code}")
 
-    def get_analytics_daily(
-        self,
-        date_from: date,
-        date_to: date,
-        max_pages: int = 10,
-    ) -> list[dict[str, Any]]:
-        if date_from > date_to:
-            raise ValueError("Invalid date range")
-
-        limit = 1000
-        rows = []
-
-        for page_number in range(max_pages):
-            wait = self._analytics_next_request_at - monotonic()
-
-            if wait > 0:
-                sleep(wait)
-
-            self._analytics_next_request_at = monotonic() + 61.0
-
-            response = self._post(
-                "/v1/analytics/data",
-                {
-                    "date_from": date_from.isoformat(),
-                    "date_to": date_to.isoformat(),
-                    "dimension": ["sku", "day"],
-                    "metrics": list(ANALYTICS_DAILY_METRICS),
-                    "filters": [],
-                    "sort": [{"key": "ordered_units", "order": "DESC"}],
-                    "limit": limit,
-                    "offset": page_number * limit,
-                },
-                timeout=60.0,
-            )
-
-            items = response["result"]["data"]
-            rows.extend(items)
-
-            if len(items) < limit:
-                return rows
-
-        raise RuntimeError("Analytics page limit exceeded. Reduce the date range.")
-
     def get_stock_snapshot(
         self,
         skus: list[int],
     ) -> list[dict[str, Any]]:
 
-        skus = sorted(set(skus))
         items = []
 
-        for i, batch in enumerate(batched(skus, 100)):
-            if i:
-                sleep(1.5)
-
-            payload = {
-                "skus": [str(sku) for sku in batch],
-            }
-
-            for attempt in range(5):
-                try:
-                    response = self._post(
-                        "/v1/analytics/stocks",
-                        payload,
-                    )
-                    break
-
-                except httpx.HTTPStatusError as exc:
-                    status = exc.response.status_code
-
-                    if status != 429 and not 500 <= status < 600:
-                        raise
-
-                    if attempt == 4:
-                        raise
-
-                    retry_after = float(exc.response.headers.get("Retry-After", "0"))
-
-                    sleep(max(retry_after, 2 ** (attempt + 1)))
+        for batch in batched(sorted(set(skus)), 100):
+            response = self._post_read(
+                "/v1/analytics/stocks",
+                {
+                    "skus": [str(sku) for sku in batch],
+                },
+            )
 
             items.extend(response["items"])
 
@@ -341,3 +353,150 @@ class OzonClient:
         )
 
         return response["code"]
+
+    def list_supply_order_ids(
+        self,
+        states: tuple[str, ...] = SUPPLY_ORDER_STATES,
+        *,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        page_size: int = 20,
+        max_pages: int | None = None,
+    ) -> list[int]:
+        order_ids = []
+        last_id = ""
+        seen_cursors = set()
+        pages = 0
+
+        filters: dict[str, Any] = {"states": list(states)}
+
+        if date_from and date_to and date_from > date_to:
+            raise ValueError("Invalid date range")
+
+        if date_from or date_to:
+            period = {"timeslot_filter_type": "BY_LOCAL_TIME"}
+
+            if date_from:
+                period["from"] = f"{date_from.isoformat()}T00:00:00Z"
+
+            if date_to:
+                period["to"] = f"{date_to.isoformat()}T23:59:59Z"
+
+            filters["timeslot_from_range"] = period
+
+        while True:
+            response = self._post_read(
+                "/v3/supply-order/list",
+                {
+                    "filter": filters,
+                    "last_id": last_id,
+                    "limit": page_size,
+                    "sort_by": "ORDER_CREATION",
+                    "sort_dir": "DESC",
+                },
+            )
+
+            batch = response["order_ids"]
+
+            if not batch:
+                break
+
+            order_ids.extend(int(order_id) for order_id in batch)
+            pages += 1
+
+            last_id = response.get("last_id")
+
+            if not last_id:
+                break
+
+            if max_pages is not None and pages >= max_pages:
+                raise RuntimeError("Supply order page limit exceeded")
+
+            if last_id in seen_cursors:
+                raise RuntimeError("Repeated supply order cursor")
+
+            seen_cursors.add(last_id)
+
+        return list(dict.fromkeys(order_ids))
+
+    def get_supply_orders(
+        self,
+        order_ids: list[int],
+    ) -> list[dict[str, Any]]:
+
+        orders = []
+
+        for batch in batched(dict.fromkeys(order_ids), 20):
+            response = self._post_read(
+                "/v3/supply-order/get",
+                {
+                    "order_ids": [str(order_id) for order_id in batch],
+                },
+            )
+
+            items = response["orders"]
+
+            received_ids = {int(item["order_id"]) for item in items}
+
+            if received_ids != set(batch) or len(items) != len(batch):
+                raise RuntimeError("Incomplete supply order batch")
+
+            orders.extend(items)
+
+        return orders
+
+    def get_supply_bundle(
+        self,
+        bundle_id: str,
+    ) -> list[dict[str, Any]]:
+
+        items = []
+        last_id = ""
+        seen_cursors = set()
+
+        while True:
+            response = self._post_read(
+                "/v1/supply-order/bundle",
+                {
+                    "bundle_ids": [bundle_id],
+                    "limit": 100,
+                    "last_id": last_id,
+                    "sort_field": "SKU",
+                    "is_asc": True,
+                },
+            )
+
+            items.extend(response["items"])
+
+            if not response["has_next"]:
+                break
+
+            last_id = response["last_id"]
+
+            if not last_id or last_id in seen_cursors:
+                raise RuntimeError("Invalid supply bundle cursor")
+
+            seen_cursors.add(last_id)
+
+        total_count = response.get("total_count")
+
+        if total_count is not None and len(items) != int(total_count):
+            raise RuntimeError(f"Incomplete supply bundle: {bundle_id}")
+
+        return items
+
+    def get_clusters(self) -> list[dict[str, Any]]:
+        clusters = []
+
+        for cluster_type in (
+            "CLUSTER_TYPE_OZON",
+            "CLUSTER_TYPE_CIS",
+        ):
+            response = self._post_read(
+                "/v1/cluster/list",
+                {"cluster_type": cluster_type},
+            )
+
+            clusters.extend(response["clusters"])
+
+        return clusters

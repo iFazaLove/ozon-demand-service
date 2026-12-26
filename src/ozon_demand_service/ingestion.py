@@ -1,5 +1,5 @@
 from csv import DictReader
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from io import BytesIO, StringIO
 from typing import Any
@@ -9,13 +9,15 @@ from sqlalchemy import Table
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 
-from .ozon import ANALYTICS_DAILY_METRICS
 from .source import (
+    ClusterDirectory,
     FboPosting,
     PlacementDaily,
     ProductAttributes,
     ProductCatalog,
     StockSnapshot,
+    SupplyItem,
+    SupplyOrder,
 )
 
 POSTINGS_REPORT_COLUMNS = {
@@ -299,55 +301,6 @@ def prepare_postings_report(
     return rows
 
 
-def prepare_analytics_daily(
-    data: list[dict[str, Any]],
-    observed_at: datetime,
-) -> list[dict[str, Any]]:
-    if observed_at.utcoffset() is None:
-        raise ValueError("observed_at must be timezone-aware")
-
-    rows = []
-
-    for item in data:
-        sku_dimension, day_dimension = item["dimensions"]
-
-        row: dict[str, Any] = {
-            "sku": int(sku_dimension["id"]),
-            "date": date.fromisoformat(day_dimension["id"]),
-            "observed_at": observed_at,
-        }
-
-        for metric, value in zip(
-            ANALYTICS_DAILY_METRICS,
-            item["metrics"],
-            strict=True,
-        ):
-            if value is None:
-                row[metric] = None
-                continue
-
-            number = Decimal(str(value))
-
-            if not number.is_finite():
-                raise ValueError(f"Invalid value for {metric}: {value}")
-
-            if metric == "revenue":
-                row[metric] = number
-            elif number == number.to_integral_value():
-                row[metric] = int(number)
-            else:
-                raise ValueError(f"Non-integer value for {metric}: {value}")
-
-        rows.append(row)
-
-    keys = {(row["sku"], row["date"]) for row in rows}
-
-    if len(keys) != len(rows):
-        raise ValueError("Duplicate SKU and date pairs")
-
-    return rows
-
-
 def prepare_stock_snapshot(
     items: list[dict[str, Any]],
     observed_at: datetime,
@@ -482,3 +435,121 @@ def save_placement_daily(
     rows: list[dict[str, Any]],
 ) -> None:
     save_latest(engine, PlacementDaily.__table__, rows)
+
+
+def prepare_supply_orders(
+    orders: list[dict[str, Any]],
+    observed_at: datetime,
+) -> list[dict[str, Any]]:
+
+    if observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+
+    fields = SupplyOrder.__table__.columns.keys()
+    rows = []
+
+    for order in orders:
+        row = {field: order.get(field) for field in fields}
+
+        row["order_id"] = int(order["order_id"])
+        row["observed_at"] = observed_at
+
+        row["created_date"] = parse_datetime(order["created_date"])
+        row["state_updated_date"] = parse_datetime(order.get("state_updated_date"))
+
+        row["dropoff_warehouse"] = order.get(
+            "dropoff_warehouse", order.get("drop_off_warehouse")
+        )
+
+        timeslot = order.get("timeslot") or {}
+        period = timeslot.get("timeslot") or {}
+
+        row["timeslot_from"] = parse_datetime(period.get("from"))
+        row["timeslot_to"] = parse_datetime(period.get("to"))
+        row["timeslot_timezone_info"] = timeslot.get("timezone_info")
+
+        row["supplies"] = order.get("supplies") or []
+
+        rows.append(row)
+
+    return rows
+
+
+def prepare_supply_items(
+    items: list[dict[str, Any]],
+    bundle_id: str,
+    observed_at: datetime,
+) -> list[dict[str, Any]]:
+
+    if observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+
+    fields = SupplyItem.__table__.columns.keys()
+    rows = []
+
+    for item in items:
+        row = {field: item.get(field) for field in fields}
+
+        row["bundle_id"] = bundle_id
+        row["sku"] = int(item["sku"])
+        row["observed_at"] = observed_at
+
+        if row["product_id"] is not None:
+            row["product_id"] = int(row["product_id"])
+
+        for field in ("volume_in_litres", "total_volume_in_litres"):
+            if row[field] is not None:
+                row[field] = Decimal(str(row[field]))
+
+        rows.append(row)
+
+    if len({row["sku"] for row in rows}) != len(rows):
+        raise ValueError(f"Duplicate SKU in bundle {bundle_id}")
+
+    return rows
+
+
+def save_supply_orders(
+    engine: Engine,
+    rows: list[dict[str, Any]],
+) -> None:
+    save_latest(engine, SupplyOrder.__table__, rows)
+
+
+def save_supply_items(
+    engine: Engine,
+    rows: list[dict[str, Any]],
+) -> None:
+    save_latest(engine, SupplyItem.__table__, rows)
+
+
+def prepare_cluster_directory(
+    clusters: list[dict[str, Any]],
+    observed_at: datetime,
+) -> list[dict[str, Any]]:
+
+    if observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+
+    rows = []
+
+    for cluster in clusters:
+        rows.append(
+            {
+                "cluster_id": int(cluster["id"]),
+                "cluster_type": cluster["type"],
+                "cluster_name": cluster["name"],
+                "macrolocal_cluster_id": cluster.get("macrolocal_cluster_id"),
+                "logistic_clusters": cluster["logistic_clusters"],
+                "observed_at": observed_at,
+            }
+        )
+
+    return rows
+
+
+def save_cluster_directory(
+    engine: Engine,
+    rows: list[dict[str, Any]],
+) -> None:
+    save_latest(engine, ClusterDirectory.__table__, rows)

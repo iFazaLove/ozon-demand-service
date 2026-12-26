@@ -170,35 +170,6 @@ class PostingsReport(Base):
     payment_type: Mapped[str | None] = mapped_column(Text)
 
 
-class AnalyticsDaily(Base):
-    __tablename__ = "analytics_daily"
-    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
-
-    sku: Mapped[int] = mapped_column(
-        BigInteger,
-        primary_key=True,
-        autoincrement=False,
-    )
-    date: Mapped[CalendarDate] = mapped_column(
-        Date,
-        primary_key=True,
-        index=True,
-    )
-
-    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-
-    ordered_units: Mapped[int | None] = mapped_column(BigInteger)
-    revenue: Mapped[Decimal | None] = mapped_column(Numeric)
-
-    hits_view: Mapped[int | None] = mapped_column(BigInteger)
-    hits_tocart: Mapped[int | None] = mapped_column(BigInteger)
-    session_view: Mapped[int | None] = mapped_column(BigInteger)
-
-    delivered_units: Mapped[int | None] = mapped_column(BigInteger)
-    cancellations: Mapped[int | None] = mapped_column(BigInteger)
-    returns: Mapped[int | None] = mapped_column(BigInteger)
-
-
 class StockSnapshot(Base):
     __tablename__ = "stock_snapshot"
     __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
@@ -273,3 +244,61 @@ class PlacementDaily(Base):
     paid_quantity: Mapped[int | None] = mapped_column(BigInteger)
     paid_volume_ml: Mapped[Decimal | None] = mapped_column(Numeric)
     placement_cost: Mapped[Decimal | None] = mapped_column(Numeric)
+
+
+class SupplyOrder(Base):
+    __tablename__ = "supply_orders"
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
+
+    order_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    order_number: Mapped[str | None] = mapped_column(Text)
+    created_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str | None] = mapped_column(Text)
+    state_updated_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    order_tags: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    dropoff_warehouse: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+    timeslot_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    timeslot_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    timeslot_timezone_info: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+    supplies: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
+class SupplyItem(Base):
+    __tablename__ = "supply_items"
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
+
+    bundle_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    sku: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    product_id: Mapped[int | None] = mapped_column(BigInteger)
+    offer_id: Mapped[str | None] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text)
+    barcode: Mapped[str | None] = mapped_column(Text)
+
+    quantity: Mapped[int | None] = mapped_column(BigInteger)
+    quant: Mapped[int | None] = mapped_column(BigInteger)
+    volume_in_litres: Mapped[Decimal | None] = mapped_column(Numeric)
+    total_volume_in_litres: Mapped[Decimal | None] = mapped_column(Numeric)
+
+
+class ClusterDirectory(Base):
+    __tablename__ = "cluster_directory"
+    __table_args__: ClassVar[dict[str, str]] = {"schema": "source"}
+
+    cluster_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    cluster_type: Mapped[str] = mapped_column(Text, primary_key=True)
+
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    cluster_name: Mapped[str] = mapped_column(Text)
+    macrolocal_cluster_id: Mapped[int | None] = mapped_column(BigInteger)
+
+    logistic_clusters: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
