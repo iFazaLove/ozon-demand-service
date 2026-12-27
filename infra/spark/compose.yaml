@@ -1,0 +1,75 @@
+services:
+  spark:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    init: true
+
+    entrypoint:
+      - /opt/spark/sbin/start-connect-server.sh
+      - --wait
+
+    command:
+      - --master
+      - local[${SPARK_CORES:-4}]
+      - --driver-memory
+      - ${SPARK_DRIVER_MEMORY:-3g}
+      - --conf
+      - spark.sql.shuffle.partitions=${SPARK_SHUFFLE_PARTITIONS:-16}
+      - --conf
+      - spark.sql.adaptive.enabled=true
+      - --conf
+      - spark.sql.session.timeZone=UTC
+      - --conf
+      - spark.connect.grpc.binding.port=15002
+      - --conf
+      - spark.hadoop.fs.s3a.endpoint=http://object-storage:8333
+      - --conf
+      - spark.hadoop.fs.s3a.endpoint.region=us-east-1
+      - --conf
+      - spark.hadoop.fs.s3a.path.style.access=true
+      - --conf
+      - spark.hadoop.fs.s3a.connection.ssl.enabled=false
+      - --conf
+      - spark.hadoop.fs.s3a.aws.credentials.provider=software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+      - --conf
+      - spark.hadoop.fs.s3a.committer.name=magic
+      - --conf
+      - spark.hadoop.fs.s3a.committer.magic.enabled=true
+      - --conf
+      - spark.hadoop.mapreduce.outputcommitter.factory.scheme.s3a=org.apache.hadoop.fs.s3a.commit.S3ACommitterFactory
+      - --conf
+      - spark.sql.sources.commitProtocolClass=org.apache.spark.internal.io.cloud.PathOutputCommitProtocol
+      - --conf
+      - spark.sql.parquet.output.committer.class=org.apache.spark.internal.io.cloud.BindingParquetOutputCommitter
+
+    cpus: ${SPARK_CORES:-4}
+    mem_limit: ${SPARK_CONTAINER_MEMORY:-5g}
+
+    ports:
+      - "127.0.0.1:15002:15002"
+      - "127.0.0.1:4040:4040"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      object-storage:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 15002), timeout=3).close()"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+    stop_grace_period: 30s
+
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY}
